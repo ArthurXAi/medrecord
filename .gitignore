@@ -1,0 +1,17 @@
+# 临时下载与调研中间物
+.tmp/
+tmp/
+*.swp
+.DS_Store
+
+# 大二进制与模型（本项目仅方案分析，不含模型）
+*.onnx
+*.traineddata
+*.apk
+*.aar
+*.zip
+*.tar.gz
+
+# 凭据
+.env
+*.keystore
