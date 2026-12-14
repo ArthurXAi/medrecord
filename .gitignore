@@ -15,3 +15,12 @@ tmp/
 # 凭据
 .env
 *.keystore
+
+# 安卓构建环境（JDK/SDK/Gradle 约 1.9GB，不入库；用 build-env/env.sh 重建）
+build-env/*
+!build-env/env.sh
+.build/
+app/
+gradle-home/
+.gradle/
+local.properties
