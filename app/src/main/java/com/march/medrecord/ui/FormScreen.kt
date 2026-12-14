@@ -1,0 +1,234 @@
+package com.march.medrecord.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/**
+ * 录入 / 编辑表单。**9 个字段一个不少**（文档 2.4 定死，早期误写 8 个已修正）。
+ *
+ * 文档 3.6 落地点：
+ * - 规则 5：不做"只读结果页 + 编辑按钮"，直接给可编辑表单 —— 本页就是表单本身
+ * - 规则 2：输入文字 16sp、标签 14sp、药名 20sp
+ * - 规则 8：检测到用户输错（日期非法等）就地提示，不静默丢弃
+ * P0 无 OCR，故规则 6（低置信高亮）与规则 7（原图定位）不适用。
+ *
+ * 注意：表单状态全部来自 ViewModel（[MedViewModel.form]），本页不持有任何字段状态。
+ * 原因见 [FormState] 注释 —— 进拍照页再返回时本 Composable 会重新组合，
+ * 放在 remember 里的草稿会丢，用户刚打的字全清空。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FormScreen(
+    vm: MedViewModel,
+    medicineId: Long?,
+    onBack: () -> Unit,
+    onSaved: (Long) -> Unit,
+    onTakeMore: () -> Unit,
+    onPickMore: () -> Unit
+) {
+    val state by vm.form.collectAsState()
+
+    // 进入本页时建立草稿；从拍照页返回时 targetId 不变，beginForm 直接返回，
+    // 所以已输入的内容与已拍的照片都还在。
+    LaunchedEffect(medicineId) { vm.beginForm(medicineId) }
+
+    fun handleBack() {
+        vm.discardForm()
+        onBack()
+    }
+    BackHandler { handleBack() }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+
+        TopAppBar(
+            title = {
+                Text(if (medicineId == null) "新增药品" else "编辑药品", fontSize = 20.sp)
+            },
+            navigationIcon = {
+                IconButton(onClick = { handleBack() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                }
+            }
+        )
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+
+            Text(
+                "带 * 的是必填；其余药盒上没有就留空。",
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                modifier = Modifier.padding(top = 4.dp)
+            )
+
+            val f = state.form
+            FormField(
+                label = "药品名称 *",
+                value = f.name,
+                onValue = { v -> vm.updateForm { it.copy(name = v) } },
+                error = state.errors["name"],
+                big = true
+            )
+            FormField(
+                label = "生产厂家",
+                value = f.manufacturer,
+                onValue = { v -> vm.updateForm { it.copy(manufacturer = v) } },
+                error = state.errors["manufacturer"]
+            )
+            FormField(
+                label = "单片计量（如 0.25g）",
+                value = f.dosePerUnit,
+                onValue = { v -> vm.updateForm { it.copy(dosePerUnit = v) } },
+                error = state.errors["dosePerUnit"]
+            )
+            FormField(
+                label = "整盒计量（如 24片）",
+                value = f.packTotal,
+                onValue = { v -> vm.updateForm { it.copy(packTotal = v) } },
+                error = state.errors["packTotal"]
+            )
+            FormField(
+                label = "服用方式（如 口服）",
+                value = f.usageMethod,
+                onValue = { v -> vm.updateForm { it.copy(usageMethod = v) } },
+                error = state.errors["usageMethod"]
+            )
+            FormField(
+                label = "服用剂量（如 每次1片，一日3次）",
+                value = f.usageDosage,
+                onValue = { v -> vm.updateForm { it.copy(usageDosage = v) } },
+                error = state.errors["usageDosage"]
+            )
+            FormField(
+                label = "产品批号",
+                value = f.batchNo,
+                onValue = { v -> vm.updateForm { it.copy(batchNo = v) } },
+                error = state.errors["batchNo"]
+            )
+            FormField(
+                label = "生产日期（YYYY-MM-DD）",
+                value = f.prodDate,
+                onValue = { v -> vm.updateForm { it.copy(prodDate = v) } },
+                error = state.errors["prodDate"]
+            )
+            FormField(
+                label = "有效期至（YYYY-MM-DD）",
+                value = f.expireDate,
+                onValue = { v -> vm.updateForm { it.copy(expireDate = v) } },
+                error = state.errors["expireDate"]
+            )
+
+            // 照片区
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(onClick = onTakeMore, modifier = Modifier.weight(1f)) {
+                    Text("拍一张", fontSize = 16.sp)
+                }
+                OutlinedButton(onClick = onPickMore, modifier = Modifier.weight(1f)) {
+                    Text("从相册", fontSize = 16.sp)
+                }
+            }
+            Text(
+                if (state.draftPhotos.isEmpty()) "还没有添加照片"
+                else "待保存照片 ${state.draftPhotos.size} 张（保存后一并入库）",
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+            )
+
+            Text(
+                "提示：录入结果仅供参考，用药请以药品说明书和医嘱为准。",
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
+            )
+        }
+
+        // 保存：全宽大按钮
+        Button(
+            onClick = {
+                if (state.saving) return@Button
+                vm.save { result ->
+                    when (result) {
+                        is SaveResult.Ok -> onSaved(result.id)
+                        // 错误已写回 state.errors，界面自动就地标红
+                        is SaveResult.Invalid -> Unit
+                    }
+                }
+            },
+            enabled = !state.saving,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp)
+                .height(56.dp),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Text(if (state.saving) "保存中…" else "保存", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun FormField(
+    label: String,
+    value: String,
+    onValue: (String) -> Unit,
+    error: String? = null,
+    big: Boolean = false
+) {
+    Column {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValue,
+            label = { Text(label, fontSize = 14.sp) },
+            singleLine = true,
+            isError = error != null,
+            textStyle = TextStyle(fontSize = if (big) 20.sp else 16.sp),
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (error != null) {
+            Text(
+                error,
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(start = 4.dp, top = 2.dp)
+            )
+        }
+    }
+}

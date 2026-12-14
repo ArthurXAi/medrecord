@@ -8,6 +8,8 @@ tmp/
 *.onnx
 *.traineddata
 *.apk
+# 例外：release/ 下交付的 APK 要入库，便于交付核对
+!release/*.apk
 *.aar
 *.zip
 *.tar.gz
@@ -20,7 +22,8 @@ tmp/
 build-env/*
 !build-env/env.sh
 .build/
-app/
+app/build/
+app/.cxx/
 gradle-home/
 .gradle/
 local.properties

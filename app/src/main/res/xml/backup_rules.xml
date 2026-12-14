@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- allowBackup=false，此文件仅为满足清单引用的完整性；药品照片属敏感数据，不做云备份 -->
+<full-backup-content>
+    <exclude domain="file" path="photos" />
+    <exclude domain="database" path="." />
+</full-backup-content>

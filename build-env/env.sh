@@ -11,3 +11,11 @@ export ANDROID_HOME="$ANDROID_SDK_ROOT"
 export GRADLE_USER_HOME="${GRADLE_USER_HOME:-/tmp/gradle-home}"
 mkdir -p "$GRADLE_USER_HOME"
 export PATH="$JAVA_HOME/bin:$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$BE_DIR/gradle-8.7/bin:$PATH"
+
+# ANDROID_USER_HOME 决定 debug.keystore / 分析缓存落在哪。
+# 默认是 $HOME/.android（本环境 HOME=/vol1/@appshare/... 在 trimacl 挂载上，
+# 连 $HOME/.config/.android 都不可写），AGP 写 debug.keystore.lock 会抛
+# java.nio.file.AccessDeniedException: .../debug.keystore.lock。
+# 改到 /tmp 后正常。实测 2026-12-14。
+export ANDROID_USER_HOME="${ANDROID_USER_HOME:-/tmp/android-home}"
+mkdir -p "$ANDROID_USER_HOME"

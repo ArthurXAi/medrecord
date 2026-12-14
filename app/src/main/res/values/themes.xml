@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MedicineRecord" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#1B7F5A</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
