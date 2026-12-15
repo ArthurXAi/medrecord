@@ -54,6 +54,26 @@ object OcrFieldExtractor {
 
     private val CJK = Regex("""[\u4e00-\u9fff]""")
 
+    /** 剂型后缀：药名行通常以这些词结尾（长词在前，保证 endsWith 判定明确） */
+    private val DOSAGE_FORM_SUFFIXES = listOf(
+        "胶囊", "软胶囊", "肠溶胶囊", "缓释胶囊", "咀嚼片", "含片", "薄膜衣片", "分散片",
+        "颗粒", "口服液", "合剂", "胶浆", "糖浆", "混悬液", "喷雾剂", "滴剂", "滴眼液",
+        "注射液", "注射剂", "软膏", "乳膏", "凝胶", "贴剂", "栓", "散", "丸", "片"
+    )
+
+    /**
+     * 说明书/主治/功效句关键词：这些行不是药名（OCR 常把说明书正文当第一行候选）。
+     * 注意：带剂型后缀的短行（如「牛黄解毒片」）不按这些词排除，见 [isNameCandidate]。
+     */
+    private val SENTENCE_KEYWORDS = listOf(
+        "见上述", "证候", "功能主治", "主治", "适应症", "用于", "疏风", "清热",
+        "解毒", "咽痛", "消肿", "利咽", "开音", "说明书", "请仔细阅读", "不良反应",
+        "禁忌", "注意事项", "成份", "成分", "性状", "贮藏", "批准文号", "执行标准"
+    )
+
+    /** 汉语拼音行：仅拉丁字母/空格/连字符/撇号，且至少 3 个字母（如 Jinsang Kaiyin Jiaonang） */
+    private val PINYIN_LINE = Regex("""^[A-Za-z][A-Za-z'\- ]{2,61}$""")
+
     // ---------------- 入口 ----------------
 
     fun extract(lines: List<String>): Fields {
@@ -85,19 +105,50 @@ object OcrFieldExtractor {
             val v = cleanupValue(line.substring(m.range.last + 1))
             if (v.isNotBlank() && CJK.containsMatchIn(v)) return v.take(40)
         }
-        // 2) 否则取第一行符合条件的"药名行"：含中文、不是厂家行、不是规格行、不是用法行
+        // 2) 药名行优先：以剂型后缀结尾的候选（如 金嗓开音胶囊 / 阿莫西林胶囊）
+        //    其中优先「紧邻汉语拼音行」的配对（药盒常见：拼音行正下方/上方是中文药名），
+        //    例如 Jinsang Kaiyin Jiaonang → 金嗓开音胶囊
+        data class NameHit(val index: Int, val value: String)
+        val formHits = ArrayList<NameHit>()
+        for (i in lines.indices) {
+            val v = cleanupValue(lines[i])
+            if (hasDosageFormSuffix(v) && isNameCandidate(lines[i])) {
+                formHits.add(NameHit(i, v.take(40)))
+            }
+        }
+        val paired = formHits.firstOrNull { h ->
+            isPinyinLine(lines.getOrNull(h.index - 1)) || isPinyinLine(lines.getOrNull(h.index + 1))
+        }
+        if (paired != null) return paired.value
+        if (formHits.isNotEmpty()) return formHits.first().value
+
+        // 3) 退回：第一行综合判据通过的"药名行"（含中文、不是厂家/规格/用法/说明书句）
         for (line in lines) {
-            val v = cleanupValue(line)
-            if (isNameCandidate(v)) return v.take(40)
+            if (isNameCandidate(line)) return cleanupValue(line).take(40)
         }
         return null
     }
 
-    private fun isNameCandidate(line: String): Boolean {
+    private fun hasDosageFormSuffix(line: String): Boolean =
+        DOSAGE_FORM_SUFFIXES.any { line.endsWith(it) }
+
+    private fun isPinyinLine(line: String?): Boolean {
+        val s = line?.trim() ?: return false
+        if (!PINYIN_LINE.matches(s)) return false
+        // 排除 "mg"、"ml" 这类单位行：至少 3 个字母且至少含一个元音/空格
+        return s.count { it in 'a'..'z' || it in 'A'..'Z' } >= 3
+    }
+
+    private fun isNameCandidate(raw: String): Boolean {
+        val line = cleanupValue(raw)
         if (line.length !in 2..40) return false
         val cjkCount = line.count { it in '\u4e00'..'\u9fff' }
         if (cjkCount < 2) return false
         if (NAME_PREFIX.containsMatchIn(line)) return false
+        // 以「。」「；」结尾的长句不是药名（说明书正文），行内出现句号也一样
+        val rawTrim = raw.trim()
+        if ((rawTrim.endsWith("。") || rawTrim.endsWith("；") || rawTrim.endsWith(";")) && rawTrim.length >= 8) return false
+        if (line.contains("。") || line.contains("；")) return false
         if (line.startsWith("规格") || line.contains("规格")) return false
         if (line.contains("用法") || line.contains("用量")) return false
         if (USAGE_METHODS.any { line.contains(it) }) return false
@@ -105,6 +156,10 @@ object OcrFieldExtractor {
         if (DOSE_REGEX.containsMatchIn(line)) return false
         if (PACK_NUMBER_REGEX.containsMatchIn(line)) return false
         if (MANUFACTURER_KEYWORDS.any { line.contains(it) }) return false
+        // 说明书/主治/功效句关键词：带剂型后缀且较短的短行（如 牛黄解毒片）例外
+        if (!(hasDosageFormSuffix(line) && line.length <= 20) &&
+            SENTENCE_KEYWORDS.any { line.contains(it) }
+        ) return false
         return true
     }
 

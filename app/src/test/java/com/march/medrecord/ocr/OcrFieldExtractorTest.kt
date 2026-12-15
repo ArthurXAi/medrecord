@@ -158,4 +158,61 @@ class OcrFieldExtractorTest {
         assertEquals("对乙酰氨基酚片", f.name)
         assertEquals("某药业有限公司", f.manufacturer)
     }
+    // ---------------- 回归：金嗓开音胶囊真机 OCR 行（2026-12-15 19:24 用户反馈） ----------------
+
+    @Test
+    fun realLines_jinsangKaiyin_extractsNameDespiteSymptomSentenceFirst() {
+        // 真机 logcat 原样：说明书/主治句排在药名之前，药名与汉语拼音行紧邻
+        val lines = listOf(
+            "2×18粒/板/盒",
+            "见上述证候者。",
+            "咽喉肿痛、声音嘶哑;急性咽炎、急性喉炎",
+            "疏风清热",
+            "利咽开音。用于风热邪毒所致的",
+            "功能主治",
+            "Jinsang Kaiyin Jiaonang",
+            "金嗓开音胶囊",
+            "",
+            "牌林"
+        )
+        val f = OcrFieldExtractor.extract(lines)
+        assertEquals("金嗓开音胶囊", f.name)
+        // 厂家 OCR 成「牌林」认不出：不编造，留空
+        assertNull(f.manufacturer)
+        // 2×18粒/板/盒 → 18粒
+        assertEquals("18粒", f.packTotal)
+    }
+
+    @Test
+    fun shuffledLines_withoutPinyin_picksFormSuffixLine() {
+        // 乱序 + 含说明书句但无拼音：仍应挑出带剂型的药名行
+        val f = OcrFieldExtractor.extract(
+            listOf(
+                "功能主治：用于风热感冒。",
+                "请仔细阅读说明书并在医师指导下使用",
+                "本品具有疏风清热、解毒消肿作用。",
+                "感冒清热颗粒",
+                "华北制药股份有限公司",
+                "规格：12g×10袋"
+            )
+        )
+        assertEquals("感冒清热颗粒", f.name)
+        assertEquals("华北制药股份有限公司", f.manufacturer)
+        assertEquals("12g", f.dosePerUnit)
+        assertEquals("10袋", f.packTotal)
+    }
+
+    @Test
+    fun sentenceOnlyLines_nameIsNull() {
+        // 整页只有说明书正文、没有药名行：药名必须为 null，不硬凑第一行
+        val f = OcrFieldExtractor.extract(
+            listOf(
+                "功能主治",
+                "用于风热邪毒所致的咽喉肿痛。",
+                "疏风清热",
+                "见上述证候者。"
+            )
+        )
+        assertNull(f.name)
+    }
 }
