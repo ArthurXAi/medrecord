@@ -8,14 +8,14 @@ import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
-/** 列表页用的投影：一条药品 + 首图路径 + 照片张数 */
+/** 列表页用的投影：一条药品 + 首图路径 + 照片张数 + 拍照时间 */
 data class MedicineWithFirstPhoto(
     val id: Long,
     val name: String,
     val manufacturer: String?,
     val dosePerUnit: String?,
     val packTotal: String?,
-    val expireDate: String?,
+    val photoAt: Long?,
     val firstPhotoPath: String?,
     val photoCount: Int
 )
@@ -25,7 +25,7 @@ interface MedicineDao {
 
     /**
      * 列表/搜索。keyword 为空时返回全部。
-     * 搜索范围：药名、厂家、单片计量、整盒计量（文档 P0 验收第 7 条要求按三者搜）。
+     * 搜索范围：药名、厂家、单片计量、整盒计量（v1.1 删掉有效期后仍保持这四项）。
      * 用 LIKE 加 ESCAPE，参数化绑定，不做字符串拼接（防注入）。
      */
     @Query(
@@ -35,7 +35,7 @@ interface MedicineDao {
                m.manufacturer AS manufacturer,
                m.dose_per_unit AS dosePerUnit,
                m.pack_total AS packTotal,
-               m.expire_date AS expireDate,
+               m.photo_at AS photoAt,
                (SELECT p.file_path FROM photo p
                  WHERE p.medicine_id = m.id AND p.kind = 'original'
                  ORDER BY p.id ASC LIMIT 1) AS firstPhotoPath,

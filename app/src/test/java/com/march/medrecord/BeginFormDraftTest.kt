@@ -21,8 +21,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /**
  * 回归测试：2026-12-14 真机 bug —— 首页「拍照记录」拍完照回新建表单，照片被静默丢弃，
@@ -73,7 +71,7 @@ class BeginFormDraftTest {
         assertEquals(
             "新建表单不能清掉刚拍的照片",
             listOf(path),
-            vm.form.value.draftPhotos
+            vm.form.value.draftPhotos.map { it.path }
         )
     }
 
@@ -84,7 +82,7 @@ class BeginFormDraftTest {
         vm.beginForm(null)              // 第一次进表单
         vm.updateForm { it.copy(name = "阿莫西林胶囊", dosePerUnit = "0.25g") }
         vm.beginForm(null)              // 再次进入（例如返回后重新组合）
-        assertEquals(listOf(path), vm.form.value.draftPhotos)
+        assertEquals(listOf(path), vm.form.value.draftPhotos.map { it.path })
         assertEquals("阿莫西林胶囊", vm.form.value.form.name)
         assertEquals("0.25g", vm.form.value.form.dosePerUnit)
     }
@@ -128,7 +126,7 @@ class BeginFormDraftTest {
         // 编辑时再拍一张：先挂草稿，再回表单，照片也不能丢
         vm.addDraftPhoto("/tmp/edit_extra.jpg")
         vm.beginForm(id)
-        assertEquals(listOf("/tmp/edit_extra.jpg"), vm.form.value.draftPhotos)
+        assertEquals(listOf("/tmp/edit_extra.jpg"), vm.form.value.draftPhotos.map { it.path })
         assertEquals("已有药", vm.form.value.form.name)
     }
 
@@ -139,16 +137,25 @@ class BeginFormDraftTest {
         val path = "/tmp/e2e_camera.jpg"
         vm.addDraftPhoto(path)
         vm.beginForm(null)
-        vm.updateForm { it.copy(name = "WithPhoto", expireDate = "2027-12-31") }
+        vm.updateForm { it.copy(name = "WithPhoto", usageMethod = "口服") }
 
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
         var okId: Long? = null
-        val latch = CountDownLatch(1)
         vm.save { r ->
             if (r is SaveResult.Ok) okId = r.id
-            latch.countDown()
+            done.set(true)
         }
-        assertTrue("save 回调应在 5 秒内到达", latch.await(5, TimeUnit.SECONDS))
-        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        // 不能用 latch.await 干等：save 的 withContext(Dispatchers.IO) 完成后要回主线程
+        // 继续跑 finishForm()/回调，测试线程一旦阻塞在 await 上，Robolectric 的主 looper
+        // 就没人抽，IO 再快也回不来（高负载下必现 5 秒超时）。边 idle 主线程边等。
+        val shadowMain = Shadows.shadowOf(Looper.getMainLooper())
+        val deadline = System.currentTimeMillis() + 15000
+        while (!done.get() && System.currentTimeMillis() < deadline) {
+            shadowMain.idle()
+            Thread.sleep(20)
+        }
+        assertTrue("save 回调应在 15 秒内到达", done.get())
+        shadowMain.idle()
         idleMainUntil { vm.form.value.loaded.not() && vm.form.value.draftPhotos.isEmpty() }
         val id = okId
         assertNotNull("保存应返回新 id", id)

@@ -89,4 +89,17 @@ class PhotoStore(private val context: Context) {
 
     /** photos 目录下现存文件列表（验收/自检用） */
     fun listAll(): List<File> = root.listFiles()?.filter { it.isFile } ?: emptyList()
+
+    companion object {
+        /**
+         * 照片的"拍下/导入时刻"：
+         * - 相机拍完 CameraX 写文件，lastModified 就是拍下那一刻；
+         * - 相册导入 copyFromUri 复制出来的文件，lastModified 是复制时间（≈导入时间，可接受）。
+         * 文件不存在或时间戳异常（<=0）时退回当前时间，保证不返回非法值。
+         */
+        fun captureTime(path: String): Long {
+            val t = try { File(path).lastModified() } catch (e: Throwable) { 0L }
+            return if (t > 0L) t else System.currentTimeMillis()
+        }
+    }
 }

@@ -1,20 +1,88 @@
-# 药品信息管理 App —— 技术方案分析
+# 药品记录（药品信息管理 App）
 
-本仓库**只有方案分析文档，不含任何可运行代码、不含 Android 工程**。
+安卓端离线 App：拍照（或相册导入）存药盒 → 端上离线 OCR 识别并预填 6 个字段 → 人工核对保存 → 列表/搜索/详情/全屏看大图。数据全部存在手机本地（Room/SQLite），**App 无 INTERNET 权限，照片与文字不出手机**。
 
-- 交付物：[`release/技术方案分析.md`](release/技术方案分析.md)
-- 内容范围：功能拆解、技术选型（端上离线 OCR vs 云端多模态两条路线对比）、GitHub 同类项目对比与可复用性、风险与 P0–P3 分阶段实施验收标准、待确认清单。
-- 文档内所有准确率、耗时、体积增量、模型单价类数字均标注「待验证」并给出验证方法，未做实测。
+- 包名 `com.march.medrecord`，`versionName 1.1.0`（`versionCode 2`），minSdk 24 / targetSdk 34
+- 交付物：`release/药品记录-v1.1.0-debug.apk`（62557573 字节，md5 `e20889b56d8cdd664a803ab0c4368c40`）
+- 验收证据：[`release/v1.1验收证据.md`](release/v1.1验收证据.md)（v1.1）、[`release/P0验收证据.md`](release/P0验收证据.md)（v1.0）
+- 方案与背景：[`release/技术方案分析.md`](release/技术方案分析.md)（v1.1 变更见文档开头「〇、2026-12-15 需求变更」）
+
+## 当前状态（2026-12-15）
+
+| 项 | 状态 |
+|---|---|
+| 构建 `gradle assembleDebug` | ✅ BUILD SUCCESSFUL |
+| 单测 `gradle testDebugUnitTest` | ✅ 45 用例，0 失败（见验收证据第二节） |
+| 真机：安装、冷启动（TotalTime 868ms）、v1→v2 迁移、全屏看大图、拍照时间显示 | ✅ 红米 K40 / Android 13 实测 |
+| 真机：飞行模式下 OCR 两张样图、编辑保存后拍照时间不变、旧功能真机回归 | ⏳ 未做——手机在开飞行模式后断连（`No route to host`），见验收证据「未完成项汇总」 |
+| 旧版 APK | `v1.0.0` 已删除，`release/` 只留 v1.1.0 |
+
+## v1.1 变更（相对 v1.0）
+
+- **删 3 字段**：`batch_no`（产品批号）、`prod_date`（生产日期）、`expire_date`（有效期至）从表、表单、详情、搜索、列表全部移除；`DateValidator` 及其 14 个单测删除。
+- **留 6 业务字段**：`name` 药品名称、`manufacturer` 生产厂家、`dose_per_unit` 单片计量、`pack_total` 整盒计量、`usage_method` 服用方式、`usage_dosage` 服用剂量。
+- **数据库 v1 → v2 迁移**（`AppDatabase.MIGRATION_1_2`）：表重建（建新表→拷数据→删旧表→改名），非 destructive；新增 `photo_at` 列，老记录用该药最早一张照片的 `created_at` 回填。`photo` / `ocr_raw` / `field_record` 三张子表原样保留。
+- **拍照时间**：`Medicine.photoAt` 存照片拍下/导入时刻（`PhotoStore.captureTime` = 文件 `lastModified`），列表显示日期、详情显示到分钟；编辑已有记录保存时保留原值，不刷新成保存时刻。
+- **全屏看大图**：详情页点缩略图 → 黑底全屏 `Dialog`（`ContentScale.Fit`，多张可左右翻），返回键先关大图再回详情。
+- **离线 OCR 预填**：ML Kit Text Recognition v2 中文 bundled 模型（`com.google.mlkit:text-recognition-chinese:16.0.1`，模型打进 APK）。拍照/导入后 `OcrEngine` 识别 → `OcrFieldExtractor` 按规则抠 6 字段 → `MedViewModel.applyOcrResult` 只填空白字段并提示「已从照片识别，请核对后保存」；认不出留空、不编造、**不自动保存**；手工录入入口保留。
+- **权限最小化**：清单用 `tools:node="remove"` 剔除 ML Kit 传递带来的 `INTERNET` / `ACCESS_NETWORK_STATE`，最终 APK 只有 `CAMERA`。
 
 ## 目录
 
 ```
-.
-├── README.md            # 本文件
+药品信息管理App/
+├── README.md                     # 本文件
+├── build.gradle / settings.gradle / gradle.properties
+├── build-env/
+│   ├── env.sh                    # source 后提供 JDK17 / Android SDK / gradle-8.7（见下）
+│   └── android-sdk/ jdk-17.../ gradle-8.7/   # 本地构建环境（.gitignore 排除，仅 env.sh 入库）
+├── app/
+│   ├── build.gradle              # versionCode 2 / versionName 1.1.0 / ML Kit / Room / Compose / CameraX
+│   ├── schemas/com.march.medrecord.data.AppDatabase/{1,2}.json   # Room 导出 schema
+│   └── src/
+│       ├── main/AndroidManifest.xml
+│       ├── main/java/com/march/medrecord/
+│       │   ├── MainActivity.kt  MedRecordApp.kt
+│       │   ├── data/            AppDatabase.kt（v2 + MIGRATION_1_2）、Medicine.kt、MedicineDao.kt、OcrRaw.kt
+│       │   ├── ocr/             OcrEngine.kt（ML Kit bundled）、OcrFieldExtractor.kt（6 字段规则）
+│       │   ├── ui/              HomeScreen / FormScreen / DetailScreen（大图 Dialog）/ CameraScreen / MedViewModel
+│       │   └── util/            PhotoStore.kt（captureTime / 清理孤儿）、TimeFormat.kt
+│       └── test/java/com/march/medrecord/
+│           ├── BeginFormDraftTest.kt（5） OcrPrefillTest.kt（9）
+│           ├── data/ MedicineDaoTest.kt（9） MigrationTest.kt（1） PersistenceTest.kt（1）
+│           ├── ocr/ OcrFieldExtractorTest.kt（12）
+│           └── util/ PhotoStoreTest.kt（8）
+├── tools/
+│   ├── ui.py                     # 真机 uiautomator 辅助（tap/找控件/截图）
+│   └── testdata/medbox_sample.png、medbox_sample2.png   # OCR 样图（白底黑字模拟药盒）
 └── release/
-    └── 技术方案分析.md   # 唯一交付物（中文 Markdown）
+    ├── 药品记录-v1.1.0-debug.apk  # 交付 APK（md5 e20889b56d8cdd664a803ab0c4368c40）
+    ├── v1.1验收证据.md           # v1.1 逐条验收原始输出
+    ├── P0验收证据.md             # v1.0 验收记录（历史）
+    └── 技术方案分析.md            # 方案文档（含 v1.1 变更说明）
 ```
 
-## 状态
+## 构建与测试
 
-方案分析阶段。用户确认「待确认清单」后再决定是否进入 P0 编码。
+构建环境在 `build-env/`（JDK 17、Android SDK 34、Gradle 8.7 已就位；`GRADLE_USER_HOME` 必须在 /tmp，不能放 /vol1）：
+
+```bash
+cd 药品信息管理App
+source build-env/env.sh
+gradle --offline assembleDebug     # 产物 app/build/outputs/apk/debug/app-debug.apk
+gradle --offline testDebugUnitTest # 45 个单测（Robolectric + 真实 Room/SQLite）
+```
+
+- `env.sh` 已设 `JAVA_HOME`、`ANDROID_SDK_ROOT`、`GRADLE_USER_HOME=/tmp/gradle-home`、`ANDROID_USER_HOME=/tmp/android-home`、`PATH`（含 gradle-8.7/bin 与 platform-tools）。
+- 首次构建 ML Kit 依赖需要联网（maven 阿里云镜像）；之后可 `--offline`。
+- 打包提交：`cp app/build/outputs/apk/debug/app-debug.apk release/药品记录-v1.1.0-debug.apk`（debug 包自签，可侧载）。
+- 真机安装（红米/MIUI 若报 `INSTALL_FAILED_USER_RESTRICTED`，用 session 安装并循环点「继续安装」，见 `经验笔记/12-安卓App与OCR.md` AND-10）：
+  `adb -s <ip>:5555 install -r release/药品记录-v1.1.0-debug.apk`
+
+## 技术栈
+
+Kotlin 1.9 + Jetpack Compose（BOM 2024.06.00 / Material 3）· CameraX 1.3.4 · Room 2.6.1（KSP，`room.schemaLocation=app/schemas`）· ML Kit `text-recognition-chinese:16.0.1`（bundled 离线中文 OCR）· Coil 2.5.0 · Kotlin Coroutines 1.8.1 · 测试 JUnit 4.13.2 + Robolectric 4.12.2 + coroutines-test 1.8.1。
+
+## 待办
+
+- 手机恢复连接后补三项真机验收：飞行模式下 OCR 两张样图（相册导入 → 贴 OCR 原文 + 抽取结果 + 表单实值）、拍照时间「编辑保存后不变」全链路、搜索/删除/拍照新建路径旧功能回归（详见 [`release/v1.1验收证据.md`](release/v1.1验收证据.md) 第十二节）。

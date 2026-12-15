@@ -47,10 +47,8 @@ class PersistenceTest {
                 packTotal = "7片",
                 usageMethod = "口服",
                 usageDosage = "每次1片，一日1次",
-                batchNo = "BJ2024A",
-                prodDate = "2024-06-01",
-                expireDate = "2027-05-31",
-                confirmedAt = 1_700_000_000_000L
+                confirmedAt = 1_700_000_000_000L,
+                photoAt = 1_700_000_000_000L
             )
         )
         db1.medicineDao().insertPhoto(
@@ -73,9 +71,7 @@ class PersistenceTest {
         assertEquals("7片", back.packTotal)
         assertEquals("口服", back.usageMethod)
         assertEquals("每次1片，一日1次", back.usageDosage)
-        assertEquals("BJ2024A", back.batchNo)
-        assertEquals("2024-06-01", back.prodDate)
-        assertEquals("2027-05-31", back.expireDate)
+        assertEquals("1.1 拍照时间应随记录持久化", 1_700_000_000_000L, back.photoAt)
         assertEquals(1, db2.medicineDao().findPhotos(id).size)
         db2.close()
     }

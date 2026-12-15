@@ -10,7 +10,9 @@ import com.march.medrecord.data.Medicine
 import com.march.medrecord.data.MedicineDao
 import com.march.medrecord.data.MedicineWithFirstPhoto
 import com.march.medrecord.data.Photo
-import com.march.medrecord.util.DateValidator
+import com.march.medrecord.ocr.MlKitOcrEngine
+import com.march.medrecord.ocr.OcrEngine
+import com.march.medrecord.ocr.OcrFieldExtractor
 import com.march.medrecord.util.PhotoStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,17 +26,26 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 表单里的 9 个字段。字段名与数据库列名一一对应，一个不能少。 */
+/**
+ * 表单里的 6 个业务字段（v1.1：删除了产品批号 / 生产日期 / 有效期至）。
+ * 字段名与数据库列名一一对应。
+ */
 data class MedicineForm(
     val name: String = "",
     val manufacturer: String = "",
     val dosePerUnit: String = "",
     val packTotal: String = "",
     val usageMethod: String = "",
-    val usageDosage: String = "",
-    val batchNo: String = "",
-    val prodDate: String = "",
-    val expireDate: String = ""
+    val usageDosage: String = ""
+)
+
+/**
+ * 草稿照片：路径 + 拍下/导入时间（v1.1 新增 takenAt）。
+ * takenAt 来自文件 lastModified：相机是拍下时刻，相册导入是复制时刻。
+ */
+data class DraftPhoto(
+    val path: String,
+    val takenAt: Long
 )
 
 /**
@@ -43,15 +54,22 @@ data class MedicineForm(
  * 原因（实测踩到的坑）：从表单点「拍一张」→ 进拍照页 → 拍照返回表单，
  * 表单这个 Composable 已经离开过组合，remember 里的状态会被丢掉，
  * 用户刚输入的字段全清空。把草稿提到 ViewModel 才能跨页面存活。
+ *
+ * @property photoAt 编辑已有记录时从库里读出的拍照时间（保存时保留，不会被刷新成保存时刻）
+ * @property ocrBusy 是否还有照片在识别中
+ * @property ocrNotice 最近一次 OCR 给用户的轻提示（"已从照片识别，请核对后保存" 等）
  */
 data class FormState(
     val targetId: Long? = null,
     val editing: Boolean = false,
     val form: MedicineForm = MedicineForm(),
-    val draftPhotos: List<String> = emptyList(),
+    val draftPhotos: List<DraftPhoto> = emptyList(),
     val errors: Map<String, String> = emptyMap(),
     val loaded: Boolean = false,
-    val saving: Boolean = false
+    val saving: Boolean = false,
+    val photoAt: Long? = null,
+    val ocrBusy: Boolean = false,
+    val ocrNotice: String? = null
 )
 
 /** 保存结果：成功带 id，失败带逐字段错误消息 */
@@ -61,10 +79,16 @@ sealed interface SaveResult {
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class MedViewModel(app: Application) : AndroidViewModel(app) {
+class MedViewModel(
+    app: Application,
+    private val ocr: OcrEngine = MlKitOcrEngine(app)
+) : AndroidViewModel(app) {
 
     private val dao: MedicineDao = AppDatabase.get(app).medicineDao()
     private val photos = PhotoStore(app)
+
+    /** 正在 OCR 中的草稿照片路径（只记仍在流程里的；放弃表单后完成的结果会被丢弃） */
+    private val ocrPending = HashSet<String>()
 
     val keyword = MutableStateFlow("")
 
@@ -117,11 +141,9 @@ class MedViewModel(app: Application) : AndroidViewModel(app) {
                         dosePerUnit = m.dosePerUnit.orEmpty(),
                         packTotal = m.packTotal.orEmpty(),
                         usageMethod = m.usageMethod.orEmpty(),
-                        usageDosage = m.usageDosage.orEmpty(),
-                        batchNo = m.batchNo.orEmpty(),
-                        prodDate = m.prodDate.orEmpty(),
-                        expireDate = m.expireDate.orEmpty()
+                        usageDosage = m.usageDosage.orEmpty()
                     ),
+                    photoAt = m.photoAt,
                     loaded = true
                 )
             }
@@ -133,21 +155,81 @@ class MedViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 拍照/相册得到的照片先挂到草稿上，保存时才入库 */
-    fun addDraftPhoto(path: String) {
+    fun addDraftPhoto(path: String, takenAt: Long = PhotoStore.captureTime(path)) {
         val cur = _form.value
-        if (path.isBlank() || path in cur.draftPhotos) return
-        _form.value = cur.copy(draftPhotos = cur.draftPhotos + path)
+        if (path.isBlank() || cur.draftPhotos.any { it.path == path }) return
+        _form.value = cur.copy(
+            draftPhotos = cur.draftPhotos + DraftPhoto(path, takenAt),
+            ocrBusy = true,
+            ocrNotice = null
+        )
+        ocrPending.add(path)
+        requestOcr(path)
+    }
+
+    /** 对草稿照片跑离线 OCR；回调结果在主线程应用到表单（只填空、不覆盖、不保存） */
+    private fun requestOcr(path: String) {
+        try {
+            ocr.recognize(path) { lines ->
+                viewModelScope.launch {
+                    applyOcrResult(path, lines)
+                }
+            }
+        } catch (t: Throwable) {
+            // 引擎异常不能影响表单：按"没识别到"处理
+            viewModelScope.launch {
+                applyOcrResult(path, emptyList())
+            }
+        }
+    }
+
+    /**
+     * OCR 结果落进表单：
+     * - 照片已被放弃（不在草稿里）→ 丢弃结果；
+     * - 只填**当前为空**的字段，用户已经手改过的内容绝不覆盖；
+     * - 识别不出就留空，不编造；
+     * - 不自动保存。
+     */
+    private fun applyOcrResult(path: String, lines: List<String>) {
+        ocrPending.remove(path)
+        val cur = _form.value
+        if (cur.draftPhotos.none { it.path == path }) {
+            _form.value = cur.copy(ocrBusy = ocrPending.isNotEmpty())
+            return
+        }
+        val fields = OcrFieldExtractor.extract(lines)
+        // 调试日志：仅照片路径/识别文本/抽取结果，不含凭据；验收第 6 条要用它贴「OCR 原始文本 + 抽取结果」
+        android.util.Log.i(
+            "MedOcr",
+            "path=$path lines=$lines fields=$fields"
+        )
+        val f = cur.form
+        val nf = MedicineForm(
+            name = f.name.ifBlank { fields.name.orEmpty() },
+            manufacturer = f.manufacturer.ifBlank { fields.manufacturer.orEmpty() },
+            dosePerUnit = f.dosePerUnit.ifBlank { fields.dosePerUnit.orEmpty() },
+            packTotal = f.packTotal.ifBlank { fields.packTotal.orEmpty() },
+            usageMethod = f.usageMethod.ifBlank { fields.usageMethod.orEmpty() },
+            usageDosage = f.usageDosage.ifBlank { fields.usageDosage.orEmpty() }
+        )
+        val filled = nf != f
+        val notice = when {
+            filled -> "已从照片识别，请核对后保存"
+            lines.isEmpty() -> "没识别到文字，请手动填写"
+            else -> "照片里没找到可填的字段，请手动填写"
+        }
+        _form.value = cur.copy(
+            form = nf,
+            ocrBusy = ocrPending.isNotEmpty(),
+            ocrNotice = notice
+        )
     }
 
     /** 放弃表单：把未入库的草稿照片删掉，别留垃圾 */
     fun discardForm() {
         val cur = _form.value
-        if (cur.loaded && cur.editing && cur.draftPhotos.isEmpty() && cur.targetId != null) {
-            // 编辑已有记录且没加新照片：不用删任何文件
-            _form.value = FormState()
-            return
-        }
-        val toDelete = cur.draftPhotos
+        val toDelete = cur.draftPhotos.map { it.path }
+        ocrPending.clear()
         _form.value = FormState()
         if (toDelete.isNotEmpty()) {
             viewModelScope.launch(Dispatchers.IO) {
@@ -158,17 +240,16 @@ class MedViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 保存完成后清空草稿状态（照片已入库，不能删文件） */
     fun finishForm() {
+        ocrPending.clear()
         _form.value = FormState()
     }
 
     /**
-     * 保存药品。校验全部通过才落库 —— 保证库里不存在非法日期。
+     * 保存药品。
      *
-     * 校验项（验收标准第 5 条 + 文档 2.5）：
-     * - 药品名称不能为空（唯一必填）
-     * - 两个日期必须是严格合法的 YYYY-MM-DD（2027-13-45 会被拒）
-     * - 有效期必须晚于生产日期
-     * - 跨度不超过 60 个月
+     * v1.1 起唯一必填项是药品名称（日期校验随字段一起删了）。
+     * 拍照时间 photoAt：编辑已有记录时保留原值；新建则取草稿里最早一张照片的拍下时刻；
+     * 没照片（纯手工录入）则为 null。照片行的 createdAt 也记拍下时刻而不是保存时刻。
      */
     fun save(onResult: (SaveResult) -> Unit) {
         val cur = _form.value
@@ -178,23 +259,6 @@ class MedViewModel(app: Application) : AndroidViewModel(app) {
 
         val errors = LinkedHashMap<String, String>()
         if (form.name.isBlank()) errors["name"] = "药品名称不能为空"
-
-        when (val r = DateValidator.validateSingle(form.prodDate, "生产日期")) {
-            is DateValidator.Result.Invalid -> errors["prodDate"] = r.message
-            DateValidator.Result.Ok -> Unit
-        }
-        when (val r = DateValidator.validateSingle(form.expireDate, "有效期至")) {
-            is DateValidator.Result.Invalid -> errors["expireDate"] = r.message
-            DateValidator.Result.Ok -> Unit
-        }
-        if (errors["prodDate"] == null && errors["expireDate"] == null) {
-            when (val r = DateValidator.validatePair(form.prodDate, form.expireDate)) {
-                is DateValidator.Result.Invalid ->
-                    // 归到 expireDate，让提示紧贴用户要改的那一行
-                    errors["expireDate"] = r.message
-                DateValidator.Result.Ok -> Unit
-            }
-        }
 
         if (errors.isNotEmpty()) {
             _form.value = cur.copy(errors = errors)
@@ -207,6 +271,8 @@ class MedViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val id = withContext(Dispatchers.IO) {
                 val now = System.currentTimeMillis()
+                val firstDraftAt = cur.draftPhotos.minOfOrNull { it.takenAt }
+                val photoAt = cur.photoAt ?: firstDraftAt
                 val entity = Medicine(
                     id = medicineId ?: 0,
                     name = form.name.trim(),
@@ -215,10 +281,8 @@ class MedViewModel(app: Application) : AndroidViewModel(app) {
                     packTotal = form.packTotal.trimOrNull(),
                     usageMethod = form.usageMethod.trimOrNull(),
                     usageDosage = form.usageDosage.trimOrNull(),
-                    batchNo = form.batchNo.trimOrNull(),
-                    prodDate = form.prodDate.trimOrNull(),
-                    expireDate = form.expireDate.trimOrNull(),
-                    confirmedAt = now
+                    confirmedAt = now,
+                    photoAt = photoAt
                 )
                 val savedId = if (medicineId == null) {
                     dao.insertMedicine(entity)
@@ -231,15 +295,15 @@ class MedViewModel(app: Application) : AndroidViewModel(app) {
                     dao.insertPhoto(
                         Photo(
                             medicineId = savedId,
-                            filePath = p,
+                            filePath = p.path,
                             kind = Photo.KIND_ORIGINAL,
-                            createdAt = now
+                            createdAt = p.takenAt
                         )
                     )
                 }
 
-                // 字段记录：P0 只有人工最终值。留痕是为了 P1 接 OCR 后
-                // 能拿 ocrValue/extractedValue 与之对比，规则优化有据可依。
+                // 字段记录：只留 6 个业务字段的最终值。P0 只写 final_value；
+                // 留痕是为了以后能拿 ocr_value/extracted_value 与之对比。
                 dao.deleteFieldRecords(savedId)
                 dao.insertFieldRecords(
                     listOf(
@@ -248,10 +312,7 @@ class MedViewModel(app: Application) : AndroidViewModel(app) {
                         "dose_per_unit" to entity.dosePerUnit,
                         "pack_total" to entity.packTotal,
                         "usage_method" to entity.usageMethod,
-                        "usage_dosage" to entity.usageDosage,
-                        "batch_no" to entity.batchNo,
-                        "prod_date" to entity.prodDate,
-                        "expire_date" to entity.expireDate
+                        "usage_dosage" to entity.usageDosage
                     ).map { (f, v) ->
                         FieldRecord(
                             medicineId = savedId,
@@ -267,7 +328,7 @@ class MedViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 savedId
             }
-            _form.value = FormState()
+            finishForm()
             onResult(SaveResult.Ok(id))
         }
     }
@@ -304,11 +365,12 @@ class MedViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 启动清扫：删掉 photos/ 下库里没记录的文件。
      * 与「先删库记录、再删文件」的顺序配套，收掉残留垃圾。
+     * 注意：表单里未保存的草稿照片不能被清扫掉，所以清扫时把当前草稿路径也算"已知"。
      */
     fun startupHousekeeping() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val known = dao.allPhotoPaths()
+                val known = dao.allPhotoPaths() + _form.value.draftPhotos.map { it.path }
                 photos.deleteOrphans(known)
             } catch (t: Throwable) {
                 // 清扫失败不影响使用，下次启动再试

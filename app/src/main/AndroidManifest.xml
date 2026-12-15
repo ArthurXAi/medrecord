@@ -1,13 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!--
       拍照需要 CAMERA。相册导入走 PickVisualMedia（系统文档选择器），
       不需要 READ_EXTERNAL_STORAGE / READ_MEDIA_IMAGES。
       本 App 完全离线：不声明 android.permission.INTERNET，
       也不引入任何网络库（验收标准第 6 条）。
+      v1.1 引入的 ML Kit 中文 OCR（bundled 模型，打在 APK 里）会通过 manifest merger
+      带进 INTERNET / ACCESS_NETWORK_STATE；下面用 tools:node="remove" 强制剔除，
+      保证最终 APK 里没有任何网络权限。
     -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
     <uses-feature
         android:name="android.hardware.camera.any"

@@ -9,12 +9,11 @@ import androidx.room.PrimaryKey
 /**
  * 药品主表。只存"已确认"的数据（产品底线：未经人工确认不入库）。
  *
- * 9 个业务字段严格按方案文档 2.4 / 3.5.2 的 DDL 命名，一个不少：
- * name / manufacturer / dose_per_unit / pack_total / usage_method /
- * usage_dosage / batch_no / prod_date / expire_date
+ * v1.1 起只保留 6 个业务字段（用户 2026-12-15 按 m06767 拍板删除批号/生产日期/有效期）：
+ * name / manufacturer / dose_per_unit / pack_total / usage_method / usage_dosage
+ * 另加 photo_at（拍照/导入时间，可空：手工录入没照片就是 null）。
  *
- * prod_date、expire_date 存 ISO-8601 纯日期字符串 'YYYY-MM-DD'（NOT NULL 的只有 name，
- * 其余允许为空——药盒上很多字段本来就缺，空值必须被允许，不能被逼着编）。
+ * NOT NULL 的只有 name，其余允许为空——药盒上很多字段本来就缺，空值必须被允许，不能被逼着编。
  */
 @Entity(tableName = "medicine")
 data class Medicine(
@@ -38,22 +37,17 @@ data class Medicine(
     /** 服用剂量 */
     @ColumnInfo(name = "usage_dosage") val usageDosage: String? = null,
 
-    /** 产品批号 */
-    @ColumnInfo(name = "batch_no") val batchNo: String? = null,
-
-    /** 生产日期 'YYYY-MM-DD' */
-    @ColumnInfo(name = "prod_date") val prodDate: String? = null,
-
-    /** 有效期至 'YYYY-MM-DD' */
-    @ColumnInfo(name = "expire_date") val expireDate: String? = null,
-
     /** 确认时间（毫秒）。用户点保存即视为已确认 */
-    @ColumnInfo(name = "confirmed_at") val confirmedAt: Long
+    @ColumnInfo(name = "confirmed_at") val confirmedAt: Long,
+
+    /** 拍照/相册导入时间（毫秒）。v1.1 新增；手工录入无照片时为 null */
+    @ColumnInfo(name = "photo_at") val photoAt: Long? = null
 )
 
 /**
  * 图片表：一药多图。库里只存路径，文件在 files/photos/ 下。
  * kind 取值：original（原图）/ rectified（校正图，P1 才用）/ thumb（缩略图）
+ * createdAt 为照片拍下/导入的时间（v1.1 起不再是保存时间）。
  */
 @Entity(
     tableName = "photo",

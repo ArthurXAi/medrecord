@@ -204,7 +204,7 @@ private fun CameraCapture(onCaptured: (String) -> Unit, onCancel: () -> Unit) {
                 }
                 Surface(color = Color(0x99000000), shape = RoundedCornerShape(10.dp)) {
                     Text(
-                        "把药盒正面整个放进取景框，尽量对准、避免反光。药名/规格/批号在同一面最好。",
+                        "把药盒正面整个放进取景框，尽量对准、避免反光。药名、厂家、规格、用法用量在同一面最好。",
                         color = Color.White,
                         fontSize = 16.sp,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)

@@ -33,13 +33,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * 录入 / 编辑表单。**9 个字段一个不少**（文档 2.4 定死，早期误写 8 个已修正）。
+ * 录入 / 编辑表单。v1.1 只保留 6 个业务字段：药品名称 / 生产厂家 / 单片计量 /
+ * 整盒计量 / 服用方式 / 服用剂量（用户 2026-12-15 拍板删除批号、生产日期、有效期）。
  *
  * 文档 3.6 落地点：
  * - 规则 5：不做"只读结果页 + 编辑按钮"，直接给可编辑表单 —— 本页就是表单本身
  * - 规则 2：输入文字 16sp、标签 14sp、药名 20sp
- * - 规则 8：检测到用户输错（日期非法等）就地提示，不静默丢弃
- * P0 无 OCR，故规则 6（低置信高亮）与规则 7（原图定位）不适用。
+ * - 规则 8：检测到用户输错（药名为空）就地提示，不静默丢弃
+ *
+ * OCR（v1.1）：照片拍完/导入后自动跑离线 OCR，识别结果只预填进**空白**字段，
+ * 用户可以看、可以改；**不会自动保存**。提示条写明"已从照片识别，请核对后保存"。
  *
  * 注意：表单状态全部来自 ViewModel（[MedViewModel.form]），本页不持有任何字段状态。
  * 原因见 [FormState] 注释 —— 进拍照页再返回时本 Composable 会重新组合，
@@ -95,6 +98,16 @@ fun FormScreen(
                 modifier = Modifier.padding(top = 4.dp)
             )
 
+            // OCR 轻提示：识别中 / 识别完提示核对 / 没识别到
+            if (state.ocrBusy || state.ocrNotice != null) {
+                Text(
+                    if (state.ocrBusy) "正在识别照片文字…" else (state.ocrNotice ?: ""),
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
+            }
+
             val f = state.form
             FormField(
                 label = "药品名称 *",
@@ -128,28 +141,10 @@ fun FormScreen(
                 error = state.errors["usageMethod"]
             )
             FormField(
-                label = "服用剂量（如 每次1片，一日3次）",
+                label = "服用剂量（如 一次1粒 一日3次）",
                 value = f.usageDosage,
                 onValue = { v -> vm.updateForm { it.copy(usageDosage = v) } },
                 error = state.errors["usageDosage"]
-            )
-            FormField(
-                label = "产品批号",
-                value = f.batchNo,
-                onValue = { v -> vm.updateForm { it.copy(batchNo = v) } },
-                error = state.errors["batchNo"]
-            )
-            FormField(
-                label = "生产日期（YYYY-MM-DD）",
-                value = f.prodDate,
-                onValue = { v -> vm.updateForm { it.copy(prodDate = v) } },
-                error = state.errors["prodDate"]
-            )
-            FormField(
-                label = "有效期至（YYYY-MM-DD）",
-                value = f.expireDate,
-                onValue = { v -> vm.updateForm { it.copy(expireDate = v) } },
-                error = state.errors["expireDate"]
             )
 
             // 照片区
@@ -170,6 +165,16 @@ fun FormScreen(
                 fontSize = 14.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
             )
+
+            // 拍照时间：取草稿里最早一张照片的拍下时刻；编辑已有记录则沿用库里的原值
+            val photoAt = state.photoAt ?: state.draftPhotos.minOfOrNull { it.takenAt }
+            if (photoAt != null) {
+                Text(
+                    "拍照时间：" + com.march.medrecord.util.TimeFormat.dateTime(photoAt),
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+                )
+            }
 
             Text(
                 "提示：录入结果仅供参考，用药请以药品说明书和医嘱为准。",

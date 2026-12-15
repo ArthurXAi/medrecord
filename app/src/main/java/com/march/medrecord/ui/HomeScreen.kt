@@ -36,8 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.march.medrecord.data.MedicineWithFirstPhoto
-import com.march.medrecord.util.DateValidator
-import com.march.medrecord.ui.theme.MedColors
+import com.march.medrecord.util.TimeFormat
 import java.io.File
 
 /**
@@ -45,9 +44,9 @@ import java.io.File
  *
  * 文档 3.6 硬规则落地点：
  * - 规则 1：单列卡片（LazyColumn + 一行一张 Card），不做双列
- * - 规则 2：药名 22sp（关键值 ≥20sp）、厂家 16sp（正文 ≥16sp）、"有效期"标签 14sp
+ * - 规则 2：药名 22sp（关键值 ≥20sp）、厂家 16sp（正文 ≥16sp）、标签 14sp
  * - 规则 4：底部只有一个大的「拍照」按钮，56dp 高、全宽；相册与手工录入放上面且弱化为 TextButton
- * - 补充条：过期不用颜色单独表达，卡片上始终有文字"已过期 N 天"/"N 天后到期"
+ * v1.1：有效期相关展示全部删除，原位置改为「拍照时间」（列表只显示日期）。
  */
 @Composable
 fun HomeScreen(
@@ -200,34 +199,29 @@ private fun MedicineCard(item: MedicineWithFirstPhoto, onClick: () -> Unit) {
                         modifier = Modifier.padding(top = 2.dp)
                     )
                 }
-                ExpiryLine(item.expireDate, modifier = Modifier.padding(top = 4.dp))
+                PhotoTimeLine(item.photoAt, modifier = Modifier.padding(top = 4.dp))
             }
         }
     }
 }
 
 /**
- * 过期状态行：**文字先行**，颜色只作辅助。
- * 例：「已过期 12 天」/「还有 20 天到期」/「有效期至 2027-03-31」
+ * 拍照时间行（v1.1 替换原来的有效期状态行）：列表只显示日期，省空间。
+ * 例：「拍照时间 2026-12-15」；手工录入无照片 →「未记录拍照时间」。
  */
 @Composable
-fun ExpiryLine(expireDate: String?, modifier: Modifier = Modifier) {
-    val today = DateValidator.today()
-    val exp = DateValidator.parseOrNull(expireDate)
+fun PhotoTimeLine(photoAt: Long?, modifier: Modifier = Modifier) {
+    val text = if (photoAt != null) "拍照时间 " + TimeFormat.date(photoAt) else "未记录拍照时间"
+    val color = if (photoAt != null) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+    Text(text = text, fontSize = 14.sp, color = color, modifier = modifier)
+}
 
-    val (text, color) = when {
-        expireDate.isNullOrBlank() -> "有效期未填" to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-        exp == null -> "有效期格式异常：$expireDate" to MedColors.NearExpiry
-        !exp.isAfter(today) -> {
-            val days = java.time.temporal.ChronoUnit.DAYS.between(exp, today)
-            "已过期 $days 天" to MedColors.Expired
-        }
-        java.time.temporal.ChronoUnit.DAYS.between(today, exp) <= 30L -> {
-            val days = java.time.temporal.ChronoUnit.DAYS.between(today, exp)
-            "还有 $days 天到期" to MedColors.NearExpiry
-        }
-        else -> "有效期至 $expireDate" to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
-    }
-
+/** 详情用的拍照时间行：精确到分钟 */
+@Composable
+fun PhotoTimeDetailLine(photoAt: Long?, modifier: Modifier = Modifier) {
+    val text = if (photoAt != null) "拍照时间 " + TimeFormat.dateTime(photoAt) else "未记录拍照时间"
+    val color = if (photoAt != null) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
     Text(text = text, fontSize = 14.sp, color = color, modifier = modifier)
 }

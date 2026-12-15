@@ -47,15 +47,15 @@ class MedicineDaoTest {
         manufacturer: String? = null,
         dose: String? = null,
         pack: String? = null,
-        expire: String? = null,
+        photoAt: Long? = null,
         at: Long = 1L
     ) = Medicine(
         name = name,
         manufacturer = manufacturer,
         dosePerUnit = dose,
         packTotal = pack,
-        expireDate = expire,
-        confirmedAt = at
+        confirmedAt = at,
+        photoAt = photoAt
     )
 
     /** 验收第 3 条：删药品，photo 行必须跟着没了（外键 CASCADE） */
@@ -131,7 +131,7 @@ class MedicineDaoTest {
     /** 列表投影要带首图路径与照片张数，且只算 original */
     @Test
     fun listProjection_carriesFirstPhotoAndCount() = runBlocking {
-        val id = dao.insertMedicine(med("蒙脱石散", expire = "2027-05-01"))
+        val id = dao.insertMedicine(med("蒙脱石散", photoAt = 1_750_000_000_000L))
         dao.insertPhoto(Photo(medicineId = id, filePath = "/x/one.jpg", createdAt = 1))
         dao.insertPhoto(Photo(medicineId = id, filePath = "/x/two.jpg", createdAt = 2))
         // rectified 不计入张数
@@ -142,7 +142,8 @@ class MedicineDaoTest {
         val row = dao.observeList("蒙脱石").first().single()
         assertEquals("/x/one.jpg", row.firstPhotoPath)
         assertEquals(2, row.photoCount)
-        assertEquals("2027-05-01", row.expireDate)
+        assertEquals(1_750_000_000_000L, row.photoAt)
+        assertEquals(2, row.photoCount)
         assertNotNull(row.manufacturer ?: "")
     }
 
@@ -166,9 +167,9 @@ class MedicineDaoTest {
         assertEquals(listOf("/x/1.jpg", "/x/2.jpg"), photos.map { it.filePath })
     }
 
-    /** 9 个字段全写全读，一个不丢（含可空字段留空的情况） */
+    /** v1.1：6 个业务字段 + photoAt 全写全读，一个不丢（含可空字段留空的情况） */
     @Test
-    fun allNineFieldsRoundTrip() = runBlocking {
+    fun allSixFieldsRoundTrip() = runBlocking {
         val m = Medicine(
             name = "厄贝沙坦片",
             manufacturer = "赛诺菲",
@@ -176,10 +177,8 @@ class MedicineDaoTest {
             packTotal = "7片",
             usageMethod = "口服",
             usageDosage = "每次1片，一日1次",
-            batchNo = "3A9K2",
-            prodDate = "2024-03-01",
-            expireDate = "2027-02-28",
-            confirmedAt = 999L
+            confirmedAt = 999L,
+            photoAt = 1_750_000_000_000L
         )
         val id = dao.insertMedicine(m)
         val back = dao.findById(id)!!
@@ -189,15 +188,13 @@ class MedicineDaoTest {
         assertEquals("7片", back.packTotal)
         assertEquals("口服", back.usageMethod)
         assertEquals("每次1片，一日1次", back.usageDosage)
-        assertEquals("3A9K2", back.batchNo)
-        assertEquals("2024-03-01", back.prodDate)
-        assertEquals("2027-02-28", back.expireDate)
+        assertEquals(1_750_000_000_000L, back.photoAt)
 
-        // 只填药名也该能存（其余为 null）
+        // 只填药名也该能存（其余为 null，photoAt 为 null）
         val id2 = dao.insertMedicine(med("只有名字"))
         val back2 = dao.findById(id2)!!
         assertNull(back2.manufacturer)
-        assertNull(back2.expireDate)
+        assertNull(back2.photoAt)
         assertTrue(back2.name.isNotEmpty())
     }
 
