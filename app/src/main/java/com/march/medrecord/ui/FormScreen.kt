@@ -1,6 +1,7 @@
 package com.march.medrecord.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,11 +29,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * 录入 / 编辑表单。v1.1 只保留 6 个业务字段：药品名称 / 生产厂家 / 单片计量 /
@@ -48,7 +59,7 @@ import androidx.compose.ui.unit.sp
  * 原因见 [FormState] 注释 —— 进拍照页再返回时本 Composable 会重新组合，
  * 放在 remember 里的草稿会丢，用户刚打的字全清空。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun FormScreen(
     vm: MedViewModel,
@@ -70,6 +81,24 @@ fun FormScreen(
     }
     BackHandler { handleBack() }
 
+    // v1.1.2 需求 1：键盘遮挡输入框
+    // 外层（MainActivity）已让出 systemBars ∪ ime 的高度，这里负责两件事：
+    // 1) 输入框获得焦点时 bringIntoView —— 滚动区把该输入框（含其下方 error 提示）滚到可见位置；
+    // 2) 键盘弹出/收起把滚动区视口高度压矮后，对最后获得焦点的输入框再 bringIntoView 一次，
+    //    保证正在编辑的输入框仍完整可见。用视口高度变化（onSizeChanged）作为触发，
+    //    不直接读 WindowInsets.ime——外层 windowInsetsPadding 已把 ime inset 消费掉。
+    var focusedRequester by remember { mutableStateOf<BringIntoViewRequester?>(null) }
+    var viewportHeight by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(viewportHeight) {
+        if (viewportHeight > 0) {
+            val requester = focusedRequester ?: return@LaunchedEffect
+            // 等布局收缩稳定后再滚动
+            delay(150)
+            scope.launch { runCatching { requester.bringIntoView() } }
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
 
         TopAppBar(
@@ -86,6 +115,7 @@ fun FormScreen(
         Column(
             modifier = Modifier
                 .weight(1f)
+                .onSizeChanged { viewportHeight = it.height }
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -114,37 +144,43 @@ fun FormScreen(
                 value = f.name,
                 onValue = { v -> vm.updateForm { it.copy(name = v) } },
                 error = state.errors["name"],
-                big = true
+                big = true,
+                onBecomeFocused = { r -> focusedRequester = r }
             )
             FormField(
                 label = "生产厂家",
                 value = f.manufacturer,
                 onValue = { v -> vm.updateForm { it.copy(manufacturer = v) } },
-                error = state.errors["manufacturer"]
+                error = state.errors["manufacturer"],
+                onBecomeFocused = { r -> focusedRequester = r }
             )
             FormField(
                 label = "单片计量（如 0.25g）",
                 value = f.dosePerUnit,
                 onValue = { v -> vm.updateForm { it.copy(dosePerUnit = v) } },
-                error = state.errors["dosePerUnit"]
+                error = state.errors["dosePerUnit"],
+                onBecomeFocused = { r -> focusedRequester = r }
             )
             FormField(
                 label = "整盒计量（如 24片）",
                 value = f.packTotal,
                 onValue = { v -> vm.updateForm { it.copy(packTotal = v) } },
-                error = state.errors["packTotal"]
+                error = state.errors["packTotal"],
+                onBecomeFocused = { r -> focusedRequester = r }
             )
             FormField(
                 label = "服用方式（如 口服）",
                 value = f.usageMethod,
                 onValue = { v -> vm.updateForm { it.copy(usageMethod = v) } },
-                error = state.errors["usageMethod"]
+                error = state.errors["usageMethod"],
+                onBecomeFocused = { r -> focusedRequester = r }
             )
             FormField(
                 label = "服用剂量（如 一次1粒 一日3次）",
                 value = f.usageDosage,
                 onValue = { v -> vm.updateForm { it.copy(usageDosage = v) } },
-                error = state.errors["usageDosage"]
+                error = state.errors["usageDosage"],
+                onBecomeFocused = { r -> focusedRequester = r }
             )
 
             // 照片区
@@ -209,15 +245,22 @@ fun FormScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FormField(
     label: String,
     value: String,
     onValue: (String) -> Unit,
     error: String? = null,
-    big: Boolean = false
+    big: Boolean = false,
+    onBecomeFocused: (BringIntoViewRequester) -> Unit = {}
 ) {
-    Column {
+    val requester = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    Column(
+        // requester 绑在「输入框 + 下方 error 提示」整体上：滚动时两者一起进入可视区
+        modifier = Modifier.bringIntoViewRequester(requester)
+    ) {
         OutlinedTextField(
             value = value,
             onValueChange = onValue,
@@ -225,7 +268,18 @@ private fun FormField(
             singleLine = true,
             isError = error != null,
             textStyle = TextStyle(fontSize = if (big) 20.sp else 16.sp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { focusState ->
+                    if (focusState.isFocused) {
+                        onBecomeFocused(requester)
+                        // 等键盘弹出/布局稳定后滚动；被打断会以 CancellationException 结束，无害
+                        scope.launch {
+                            delay(150)
+                            runCatching { requester.bringIntoView() }
+                        }
+                    }
+                }
         )
         if (error != null) {
             Text(

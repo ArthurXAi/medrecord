@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,6 +58,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.march.medrecord.data.Medicine
+import com.march.medrecord.util.Share
+import com.march.medrecord.util.ShareText
 import java.io.File
 
 /**
@@ -67,6 +71,9 @@ import java.io.File
  *   多张照片可用左右箭头逐张翻看；返回键先关大图再回详情）
  *
  * 规则 8：删除要二次确认，且弹窗里明说"照片也会一并删除"。
+ *
+ * v1.1.2 新增：顶部 AppBar「分享」按钮 + 底部「发送到微信」按钮，
+ * 走系统分享面板（ACTION_SEND text/plain，EXTRA_TEXT 为 [ShareText.format] 生成的全部字段文本）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,6 +84,7 @@ fun DetailScreen(
     onEdit: () -> Unit,
     onDeleted: () -> Unit
 ) {
+    val context = LocalContext.current
     val medicineFlow = remember(id) { vm.observeDetail(id) }
     val medicine by medicineFlow.collectAsState(initial = null)
     val photoFlow = remember(id) { vm.observePhotos(id) }
@@ -107,6 +115,15 @@ fun DetailScreen(
                 }
             },
             actions = {
+                IconButton(onClick = {
+                    medicine?.let { Share.send(context, ShareText.format(it)) }
+                }, enabled = medicine != null) {
+                    Icon(
+                        Icons.Filled.Share,
+                        contentDescription = "发送到微信",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
                 IconButton(onClick = { showDeleteDialog = true }) {
                     Icon(
                         Icons.Filled.Delete,
@@ -205,25 +222,42 @@ fun DetailScreen(
                 )
             }
 
-            Row(
+            // v1.1.2：发送到微信（系统分享面板）+ 删除 / 编辑
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
-                    onClick = { showDeleteDialog = true },
-                    modifier = Modifier.weight(1f).height(52.dp)
+                    onClick = { Share.send(context, ShareText.format(m)) },
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
                 ) {
-                    Text("删除", fontSize = 16.sp, color = MaterialTheme.colorScheme.error)
+                    Icon(
+                        Icons.Filled.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text("发送到微信", fontSize = 16.sp, modifier = Modifier.padding(start = 8.dp))
                 }
-                Button(
-                    onClick = onEdit,
-                    modifier = Modifier.weight(2f).height(52.dp),
-                    shape = RoundedCornerShape(14.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("编辑", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    OutlinedButton(
+                        onClick = { showDeleteDialog = true },
+                        modifier = Modifier.weight(1f).height(52.dp)
+                    ) {
+                        Text("删除", fontSize = 16.sp, color = MaterialTheme.colorScheme.error)
+                    }
+                    Button(
+                        onClick = onEdit,
+                        modifier = Modifier.weight(2f).height(52.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text("编辑", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
