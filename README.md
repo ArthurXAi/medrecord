@@ -95,7 +95,3 @@ gradle --offline testDebugUnitTest # 57 个单测（Robolectric + 真实 Room/SQ
 ## 技术栈
 
 Kotlin 1.9 + Jetpack Compose（BOM 2024.06.00 / Material 3）· CameraX 1.3.4 · Room 2.6.1（KSP，`room.schemaLocation=app/schemas`）· ML Kit `text-recognition-chinese:16.0.1`（bundled 离线中文 OCR）· Coil 2.5.0 · Kotlin Coroutines 1.8.1 · 测试 JUnit 4.13.2 + Robolectric 4.12.2 + coroutines-test 1.8.1。
-
-## 待办
-
-- 手机重新联网后补「飞行模式下 OCR 离线」真机复测（其余 4/8 与 OCR 预填已真机通过，见验收证据 5.4/7.4/9.3）。真机开飞行模式会断 Wi-Fi adb，需要用户手工关飞行模式后恢复连接，或改用设备端脚本自动收尾。
