@@ -95,3 +95,13 @@ gradle --offline testDebugUnitTest # 57 个单测（Robolectric + 真实 Room/SQ
 ## 技术栈
 
 Kotlin 1.9 + Jetpack Compose（BOM 2024.06.00 / Material 3）· CameraX 1.3.4 · Room 2.6.1（KSP，`room.schemaLocation=app/schemas`）· ML Kit `text-recognition-chinese:16.0.1`（bundled 离线中文 OCR）· Coil 2.5.0 · Kotlin Coroutines 1.8.1 · 测试 JUnit 4.13.2 + Robolectric 4.12.2 + coroutines-test 1.8.1。
+
+## 下载
+
+- Releases 页面：<https://github.com/ArthurXAi/medrecord/releases/latest>
+- 最新版 v1.1.2 安装包：`release/药品记录-v1.1.2-debug.apk`（md5 `f38dbc0bd5ff33f9192a3628edb1cc6e`）
+- 安装：`adb install -r <apk>`，或手机浏览器从 Release 附件下载安装（debug 自签包，需允许安装未知来源）
+
+## 开源许可
+
+本项目以 [MIT License](LICENSE) 开源。
